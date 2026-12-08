@@ -2,7 +2,7 @@ import type { Level } from "@ai-mentor/shared";
 import type { QueryResultRow } from "pg";
 import { generate } from "../../ai/client";
 import { ensureCatalog, skillIdForKey } from "../../db/catalog";
-import { query } from "../../db/pool";
+import { query, withTransaction } from "../../db/pool";
 import { badRequest, forbidden, unprocessable } from "../../errors";
 
 export type QuizMode = "initial" | "retest" | "lesson_check";
@@ -182,58 +182,73 @@ export async function submitQuiz(userId: string, quizId: string, answers: unknow
   }
   if (selected.size !== key.length) throw badRequest("Answer every question exactly once");
 
-  const score = key.reduce((sum, question) => sum + (selected.get(question.question_id) === question.correct_option ? 1 : 0), 0);
-  const passed = score >= PASS[quiz.quiz_mode];
-  const verifiedLevel = passed && quiz.quiz_level !== null ? quiz.quiz_level : null;
-
-  await query(
-    "UPDATE quiz_results SET score = $1, verified_level = $2, submitted_at = now() WHERE quiz_id = $3",
-    [score, verifiedLevel, quizId],
+  const score = key.reduce(
+    (sum, question) => sum + (selected.get(question.question_id) === question.correct_option ? 1 : 0),
+    0,
   );
-  if (passed && quiz.quiz_mode !== "lesson_check") {
-    await query(
-      `INSERT INTO student_skills (student_id, skill_id, declared_level, verified_level)
-       VALUES ($1, $2, 0, $3)
-       ON CONFLICT (student_id, skill_id) DO UPDATE SET verified_level = EXCLUDED.verified_level`,
-      [userId, quiz.skill_id, verifiedLevel],
-    );
+  const passed = score >= PASS[quiz.quiz_mode];
+
+  // Verified level and retest decision (FR-A10, FR-A11).
+  let verifiedLevel: Level | null = null;
+  let retestLevel: number | null = null;
+  if (quiz.quiz_level !== null) {
+    if (passed) {
+      verifiedLevel = quiz.quiz_level;
+    } else if (quiz.quiz_mode !== "lesson_check") {
+      if (quiz.quiz_level > 1) retestLevel = quiz.quiz_level - 1; // retest one level lower
+      else verifiedLevel = 0 as Level; // level reached 0: stop
+    }
   }
-  if (passed && quiz.quiz_mode === "lesson_check" && quiz.path_id && quiz.topic) {
-    await query(
-      `INSERT INTO topic_progress (path_id, topic, done) VALUES ($1, $2, true)
-       ON CONFLICT (path_id, topic) DO UPDATE SET done = true`,
-      [quiz.path_id, quiz.topic],
+
+  // Attempt + verified level are written together or not at all (FR-A10).
+  await withTransaction(async (client) => {
+    const claimed = await query<{ quiz_id: string }>(
+      `UPDATE quiz_results SET score = $1, verified_level = $2, submitted_at = now()
+        WHERE quiz_id = $3 AND submitted_at IS NULL RETURNING quiz_id`,
+      [score, verifiedLevel, quizId],
+      client,
     );
-  }
+    if (claimed.length === 0) throw badRequest("This quiz has already been submitted");
+
+    if (verifiedLevel !== null && quiz.quiz_mode !== "lesson_check") {
+      await query(
+        `INSERT INTO student_skills (student_id, skill_id, declared_level, verified_level)
+         VALUES ($1, $2, 0, $3)
+         ON CONFLICT (student_id, skill_id) DO UPDATE SET verified_level = EXCLUDED.verified_level`,
+        [userId, quiz.skill_id, verifiedLevel],
+        client,
+      );
+    }
+    if (passed && quiz.quiz_mode === "lesson_check" && quiz.path_id && quiz.topic) {
+      await query(
+        `INSERT INTO topic_progress (path_id, topic, done) VALUES ($1, $2, true)
+         ON CONFLICT (path_id, topic) DO UPDATE SET done = true`,
+        [quiz.path_id, quiz.topic],
+        client,
+      );
+    }
+  });
 
   return {
-    quizId, score, questionCount: key.length, passed, verifiedLevel,
-    retestLevel: passed || quiz.quiz_level === null ? null : Math.max(0, quiz.quiz_level - 1),
+    quizId, score, questionCount: key.length, passed, verifiedLevel, retestLevel,
     pathId: quiz.path_id,
     topic: quiz.topic,
   };
 }
 
+/** Result never carries the answer key or explanations (DT-08, NFR-14). */
 export async function getResult(userId: string, quizId: string) {
   const quiz = await ownedQuiz(userId, quizId);
   if (!quiz.submitted_at) throw badRequest("This quiz has not been submitted yet");
-  const key = await query<KeyRow & { prompt: string; options: unknown }>(
-    `SELECT q.question_id, q.correct_option, q.explanation, q.prompt, q.options
-       FROM quiz_questions q WHERE q.quiz_id = $1 ORDER BY q.question_id`,
-    [quizId],
+  const count = await query<{ n: string }>(
+    "SELECT count(*)::text AS n FROM quiz_questions WHERE quiz_id = $1", [quizId],
   );
   return {
     quizId,
+    mode: quiz.quiz_mode,
     score: quiz.score,
-    questionCount: key.length,
+    questionCount: Number(count[0]?.n ?? 0),
     passed: quiz.score >= PASS[quiz.quiz_mode],
     verifiedLevel: quiz.verified_level,
-    questions: key.map((row) => ({
-      questionId: row.question_id,
-      prompt: row.prompt,
-      options: Array.isArray(row.options) ? row.options : JSON.parse(String(row.options)),
-      correctOption: row.correct_option,
-      explanation: row.explanation ?? "",
-    })),
   };
 }

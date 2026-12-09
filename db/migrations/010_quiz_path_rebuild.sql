@@ -1,0 +1,3 @@
+ALTER TABLE users
+ADD COLUMN IF NOT EXISTS path_needs_rebuild
+BOOLEAN NOT NULL DEFAULT false;

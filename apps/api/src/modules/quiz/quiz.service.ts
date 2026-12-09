@@ -4,7 +4,7 @@ import { generate } from "../../ai/client";
 import { ensureCatalog, skillIdForKey } from "../../db/catalog";
 import { query, withTransaction } from "../../db/pool";
 import { badRequest, forbidden, unprocessable } from "../../errors";
-
+import { decideOutcome, PASS, scoreAnswers } from "./quiz.logic";
 export type QuizMode = "initial" | "retest" | "lesson_check";
 
 interface Question {
@@ -36,9 +36,6 @@ interface KeyRow extends QueryResultRow {
   correct_option: number;
   explanation: string | null;
 }
-
-const PASS = { initial: 6, retest: 3, lesson_check: 3 } as const;
-
 function checkQuestions(questions: unknown, expected: number): asserts questions is Question[] {
   if (!Array.isArray(questions) || questions.length !== expected) {
     throw unprocessable(`The AI returned the wrong number of questions (expected ${expected})`);
@@ -181,24 +178,18 @@ export async function submitQuiz(userId: string, quizId: string, answers: unknow
     selected.set(answer.questionId, answer.selectedOption!);
   }
   if (selected.size !== key.length) throw badRequest("Answer every question exactly once");
+const correct: Record<string, number> = {};
+for (const row of key) correct[row.question_id] = row.correct_option;
 
-  const score = key.reduce(
-    (sum, question) => sum + (selected.get(question.question_id) === question.correct_option ? 1 : 0),
-    0,
-  );
-  const passed = score >= PASS[quiz.quiz_mode];
+const score = scoreAnswers(
+  correct,
+  [...selected.entries()].map(([questionId, selectedOption]) => ({ questionId, selectedOption })),
+);
 
-  // Verified level and retest decision (FR-A10, FR-A11).
-  let verifiedLevel: Level | null = null;
-  let retestLevel: number | null = null;
-  if (quiz.quiz_level !== null) {
-    if (passed) {
-      verifiedLevel = quiz.quiz_level;
-    } else if (quiz.quiz_mode !== "lesson_check") {
-      if (quiz.quiz_level > 1) retestLevel = quiz.quiz_level - 1; // retest one level lower
-      else verifiedLevel = 0 as Level; // level reached 0: stop
-    }
-  }
+const decided = decideOutcome(quiz.quiz_mode, quiz.quiz_level, score);
+const passed = decided.passed;
+const verifiedLevel = decided.verifiedLevel as typeof quiz.quiz_level;
+const retestLevel = decided.retestLevel;
 
   // Attempt + verified level are written together or not at all (FR-A10).
   await withTransaction(async (client) => {

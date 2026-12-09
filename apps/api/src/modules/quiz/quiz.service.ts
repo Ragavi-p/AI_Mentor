@@ -1,4 +1,3 @@
-
 import type { Level } from "@ai-mentor/shared";
 import type { QueryResultRow } from "pg";
 
@@ -58,9 +57,7 @@ function checkQuestions(
       typeof question.prompt !== "string" ||
       !question.prompt.trim()
     ) {
-      throw unprocessable(
-        "The AI returned a question without a prompt",
-      );
+      throw unprocessable("The AI returned a question without a prompt");
     }
 
     if (
@@ -71,9 +68,7 @@ function checkQuestions(
           typeof option === "string" && option.trim().length > 0,
       )
     ) {
-      throw unprocessable(
-        "Every question must have four text options",
-      );
+      throw unprocessable("Every question must have four text options");
     }
 
     if (
@@ -81,9 +76,7 @@ function checkQuestions(
       question.correct_index < 0 ||
       question.correct_index > 3
     ) {
-      throw unprocessable(
-        "Every question needs one valid correct option",
-      );
+      throw unprocessable("Every question needs one valid correct option");
     }
   }
 }
@@ -124,6 +117,7 @@ export async function generateQuiz(
 
   const expected = task === "quiz" ? 10 : 5;
 
+  // The AI call stays outside the transaction so no DB lock is held while waiting.
   const result = await generate<GenerationResult>(task, {
     task,
     skillKey,
@@ -134,62 +128,57 @@ export async function generateQuiz(
 
   checkQuestions(result?.data?.questions, expected);
 
-  const inserted = await query<{ quiz_id: string }>(
-    `INSERT INTO quiz_results
-       (
-         student_id,
-         skill_id,
-         score,
-         quiz_mode,
-         quiz_level,
-         path_id,
-         topic
-       )
-     VALUES ($1, $2, 0, $3, $4, $5, $6)
-     RETURNING quiz_id`,
-    [
-      userId,
-      skillId,
-      mode,
-      level,
-      pathId ?? null,
-      topic ?? null,
-    ],
-  );
-
-  const quizId = inserted[0].quiz_id;
-
-  for (const question of result.data.questions) {
-    await query(
-      `INSERT INTO quiz_questions
+  // The quiz and all its questions are saved together or not at all.
+  const quizId = await withTransaction(async (client) => {
+    const inserted = await query<{ quiz_id: string }>(
+      `INSERT INTO quiz_results
          (
-           quiz_id,
-           kind,
-           prompt,
-           options,
-           correct_option,
-           explanation
+           student_id,
+           skill_id,
+           score,
+           quiz_mode,
+           quiz_level,
+           path_id,
+           topic
          )
-       VALUES ($1, $2, $3, $4, $5, '')`,
-      [
-        quizId,
-        task === "lesson_check"
-          ? "lesson_check"
-          : "skill_quiz",
-        question.prompt,
-        JSON.stringify(question.options),
-        question.correct_index,
-      ],
+       VALUES ($1, $2, 0, $3, $4, $5, $6)
+       RETURNING quiz_id`,
+      [userId, skillId, mode, level, pathId ?? null, topic ?? null],
+      client,
     );
-  }
+
+    const id = inserted[0].quiz_id;
+
+    for (const question of result.data.questions) {
+      await query(
+        `INSERT INTO quiz_questions
+           (
+             quiz_id,
+             kind,
+             prompt,
+             options,
+             correct_option,
+             explanation
+           )
+         VALUES ($1, $2, $3, $4, $5, '')`,
+        [
+          id,
+          task === "lesson_check" ? "lesson_check" : "skill_quiz",
+          question.prompt,
+          JSON.stringify(question.options),
+          question.correct_index,
+        ],
+        client,
+      );
+    }
+
+    return id;
+  });
 
   return deliver(userId, quizId);
 }
 
-async function ownedQuiz(
-  userId: string,
-  quizId: string,
-): Promise<QuizRow> {
+async function ownedQuiz(userId: string, quizId: string): Promise<QuizRow> {
   const rows = await query<QuizRow>(
     `SELECT
        quiz_id,
@@ -220,10 +209,7 @@ async function ownedQuiz(
   return quiz;
 }
 
-async function deliver(
-  userId: string,
-  quizId: string,
-): Promise<QuizDelivery> {
+async function deliver(userId: string, quizId: string): Promise<QuizDelivery> {
   const quiz = await ownedQuiz(userId, quizId);
 
   const skill = await query<{ skill_key: string }>(
@@ -231,9 +217,7 @@ async function deliver(
     [quiz.skill_id],
   );
 
-  const questions = await query<
-    DeliveredQuestion & QueryResultRow
-  >(
+  const questions = await query<DeliveredQuestion & QueryResultRow>(
     `SELECT question_id, prompt, options
      FROM quiz_questions
      WHERE quiz_id = $1
@@ -319,14 +303,9 @@ export async function submitQuiz(
 
     if (
       typeof answer?.questionId !== "string" ||
-      !key.some(
-        (question) =>
-          question.question_id === answer.questionId,
-      )
+      !key.some((question) => question.question_id === answer.questionId)
     ) {
-      throw badRequest(
-        "An answer refers to a question outside this quiz",
-      );
+      throw badRequest("An answer refers to a question outside this quiz");
     }
 
     if (
@@ -341,10 +320,7 @@ export async function submitQuiz(
       throw badRequest("A question was answered twice");
     }
 
-    selected.set(
-      answer.questionId,
-      answer.selectedOption!,
-    );
+    selected.set(answer.questionId, answer.selectedOption!);
   }
 
   if (selected.size !== key.length) {
@@ -359,29 +335,19 @@ export async function submitQuiz(
 
   const score = scoreAnswers(
     correct,
-    [...selected.entries()].map(
-      ([questionId, selectedOption]) => ({
-        questionId,
-        selectedOption,
-      }),
-    ),
+    [...selected.entries()].map(([questionId, selectedOption]) => ({
+      questionId,
+      selectedOption,
+    })),
   );
 
-  const decided = decideOutcome(
-    quiz.quiz_mode,
-    quiz.quiz_level,
-    score,
-  );
+  const decided = decideOutcome(quiz.quiz_mode, quiz.quiz_level, score);
 
   const passed = decided.passed;
-  const verifiedLevel =
-    decided.verifiedLevel as typeof quiz.quiz_level;
+  const verifiedLevel = decided.verifiedLevel as typeof quiz.quiz_level;
   const retestLevel = decided.retestLevel;
 
-  /**
-   * Attempt and verified level are written together,
-   * or not at all.
-   */
+  // Attempt and verified level are written together, or not at all.
   await withTransaction(async (client) => {
     const claimed = await query<{ quiz_id: string }>(
       `UPDATE quiz_results
@@ -397,36 +363,22 @@ export async function submitQuiz(
     );
 
     if (claimed.length === 0) {
-      throw badRequest(
-        "This quiz has already been submitted",
-      );
+      throw badRequest("This quiz has already been submitted");
     }
 
-    if (
-      verifiedLevel !== null &&
-      quiz.quiz_mode !== "lesson_check"
-    ) {
+    if (verifiedLevel !== null && quiz.quiz_mode !== "lesson_check") {
       await query(
         `INSERT INTO student_skills
-           (
-             student_id,
-             skill_id,
-             declared_level,
-             verified_level
-           )
+           (student_id, skill_id, declared_level, verified_level)
          VALUES ($1, $2, 0, $3)
          ON CONFLICT (student_id, skill_id)
-         DO UPDATE SET
-           verified_level = EXCLUDED.verified_level`,
+         DO UPDATE SET verified_level = EXCLUDED.verified_level`,
         [userId, quiz.skill_id, verifiedLevel],
         client,
       );
 
-      /**
-       * Rebuild flag:
-       * Confirm that your users table and column names
-       * match before enabling this query.
-       */
+      // Rebuild flag: needs a migration that adds users.path_needs_rebuild,
+      // agreed with Shreya and TL. Without that column this query fails.
       await query(
         `UPDATE users
          SET path_needs_rebuild = true
@@ -443,8 +395,7 @@ export async function submitQuiz(
       quiz.topic
     ) {
       await query(
-        `INSERT INTO topic_progress
-           (path_id, topic, done)
+        `INSERT INTO topic_progress (path_id, topic, done)
          VALUES ($1, $2, true)
          ON CONFLICT (path_id, topic)
          DO UPDATE SET done = true`,
@@ -454,23 +405,12 @@ export async function submitQuiz(
     }
   });
 
-  /**
-   * Re-test generation:
-   * Generate the lower-level quiz after the transaction.
-   * This prevents the AI request from holding DB locks.
-   */
+  // Re-test generation runs after the transaction so the AI call holds no DB locks.
   let retestQuizId: string | null = null;
 
-  if (
-    retestLevel !== null &&
-    quiz.quiz_mode !== "lesson_check"
-  ) {
-    const skillRows = await query<{
-      skill_key: string;
-    }>(
-      `SELECT skill_key
-       FROM skills
-       WHERE skill_id = $1`,
+  if (retestLevel !== null && quiz.quiz_mode !== "lesson_check") {
+    const skillRows = await query<{ skill_key: string }>(
+      `SELECT skill_key FROM skills WHERE skill_id = $1`,
       [quiz.skill_id],
     );
 
@@ -484,13 +424,9 @@ export async function submitQuiz(
           retestLevel as Level,
           "retest",
         );
-
         retestQuizId = retest.quizId;
       } catch {
-        /**
-         * The original submission is already saved.
-         * Re-test generation can be retried separately.
-         */
+        // The submission is already saved. The re-test can be requested again.
         retestQuizId = null;
       }
     }
@@ -513,16 +449,11 @@ export async function submitQuiz(
  * Result never carries the answer key or explanations.
  * DT-08, NFR-14.
  */
-export async function getResult(
-  userId: string,
-  quizId: string,
-) {
+export async function getResult(userId: string, quizId: string) {
   const quiz = await ownedQuiz(userId, quizId);
 
   if (!quiz.submitted_at) {
-    throw badRequest(
-      "This quiz has not been submitted yet",
-    );
+    throw badRequest("This quiz has not been submitted yet");
   }
 
   const count = await query<{ n: string }>(

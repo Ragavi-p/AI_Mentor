@@ -1,11 +1,13 @@
-﻿import { Router, type NextFunction, type Request, type Response } from "express";
-import { z } from "zod";
-import { notFound, notImplemented } from "../../errors";
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { getPool } from "../../db/pool";
+import { notImplemented, unauthorized } from "../../errors";
 import { requireAuth } from "../../middleware/auth";
+import { validateBody } from "../../middleware/validate";
 import { aiLimit } from "../../middleware/aiLimit";
 import { listPathsHandler, pathDashboardHandler } from "../dashboard/dashboard.routes";
-import { getLesson, getOutline, levelOf, startLessonCheck } from "./content.service";
+import { generatePathSchema, type GeneratePathBody } from "./path.schema";
 import { generatePath } from "./path.service";
+
 
 const handle =
   (fn: (req: Request, res: Response) => Promise<void>) =>
@@ -16,12 +18,21 @@ const handle =
 export const pathRouter = Router();
 pathRouter.use(requireAuth);
 
-pathRouter.post(
-  "/generate",
-  handle(async (req, res) => {
-    res.status(201).json(await generatePath(req.claims!.sub));
-  }),
-);
+/** POST /path/generate: build or rebuild the learner's path (FR-B05 to FR-B10). No AI call. */
+function generatePathHandler(req: Request, res: Response, next: NextFunction): void {
+  if (!req.claims?.sub) {
+    next(unauthorized());
+    return;
+  }
+
+  const body = res.locals.body as GeneratePathBody;
+
+  generatePath(getPool(), req.claims.sub, body.roleId ?? null)
+    .then((result) => res.status(200).json(result))
+    .catch(next);
+}
+
+pathRouter.post("/generate", validateBody(generatePathSchema), generatePathHandler);
 pathRouter.get("/", listPathsHandler);
 pathRouter.get("/:pathId", pathDashboardHandler);
 

@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { query } from "../../db/pool";
 import { badRequest } from "../../errors";
 
@@ -10,6 +11,7 @@ export async function upsertTopicDone(
   skillKey: string,
   topic: string,
   topicOrder = 1,
+  client?: PoolClient,
 ): Promise<string> {
   const rows = await query<{ progress_id: string }>(
     `INSERT INTO topic_progress (path_id, skill_key, topic, topic_order, done)
@@ -17,6 +19,7 @@ export async function upsertTopicDone(
      ON CONFLICT (path_id, skill_key, topic) DO UPDATE SET done = true
      RETURNING progress_id`,
     [pathId, skillKey, topic, topicOrder],
+    client,
   );
   return rows[0].progress_id;
 }

@@ -15,7 +15,8 @@ services:
       POSTGRES_PASSWORD: ai_mentor
       POSTGRES_DB: ai_mentor
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      # Bound to this machine only: the database is not reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -32,7 +33,7 @@ services:
         aliases: [redis.internal]
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -68,7 +69,8 @@ services:
     environment:
       AI_PROVIDER_MODE: ${AI_PROVIDER_MODE:-mock}
     ports:
-      - "8000:8000"
+      # The AI service has no login of its own; only the API (inside Docker) and this machine may call it.
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./services/ai_service/app:/app/app
     healthcheck:

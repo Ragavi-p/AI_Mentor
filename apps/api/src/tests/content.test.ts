@@ -51,13 +51,16 @@ describe("content.service unit tests", () => {
   it("generates 5 lesson check questions and scores pass (>=3) vs fail (<3)", async () => {
     const { generate } = await import("../ai/client");
     vi.mocked(generate).mockResolvedValueOnce({
-      questions: [
-        { questionId: "q1", prompt: "Q1?", options: ["a", "b", "c", "d"], correctOption: 0 },
-        { questionId: "q2", prompt: "Q2?", options: ["a", "b", "c", "d"], correctOption: 1 },
-        { questionId: "q3", prompt: "Q3?", options: ["a", "b", "c", "d"], correctOption: 2 },
-        { questionId: "q4", prompt: "Q4?", options: ["a", "b", "c", "d"], correctOption: 3 },
-        { questionId: "q5", prompt: "Q5?", options: ["a", "b", "c", "d"], correctOption: 0 },
-      ],
+      success: true,
+      data: {
+        questions: [
+          { questionId: "q1", prompt: "Q1?", options: ["a", "b", "c", "d"], correct_index: 0 },
+          { questionId: "q2", prompt: "Q2?", options: ["a", "b", "c", "d"], correct_index: 1 },
+          { questionId: "q3", prompt: "Q3?", options: ["a", "b", "c", "d"], correct_index: 2 },
+          { questionId: "q4", prompt: "Q4?", options: ["a", "b", "c", "d"], correct_index: 3 },
+          { questionId: "q5", prompt: "Q5?", options: ["a", "b", "c", "d"], correct_index: 0 },
+        ],
+      },
     });
 
     const ownerDb = {
@@ -113,13 +116,16 @@ describe("content.service unit tests", () => {
   it("ignores forged client score and client-supplied answer keys", async () => {
     const { generate } = await import("../ai/client");
     vi.mocked(generate).mockResolvedValueOnce({
-      questions: [
-        { questionId: "q1", prompt: "Q1?", options: ["a", "b", "c", "d"], correctOption: 0 },
-        { questionId: "q2", prompt: "Q2?", options: ["a", "b", "c", "d"], correctOption: 1 },
-        { questionId: "q3", prompt: "Q3?", options: ["a", "b", "c", "d"], correctOption: 2 },
-        { questionId: "q4", prompt: "Q4?", options: ["a", "b", "c", "d"], correctOption: 3 },
-        { questionId: "q5", prompt: "Q5?", options: ["a", "b", "c", "d"], correctOption: 0 },
-      ],
+      success: true,
+      data: {
+        questions: [
+          { questionId: "q1", prompt: "Q1?", options: ["a", "b", "c", "d"], correct_index: 0 },
+          { questionId: "q2", prompt: "Q2?", options: ["a", "b", "c", "d"], correct_index: 1 },
+          { questionId: "q3", prompt: "Q3?", options: ["a", "b", "c", "d"], correct_index: 2 },
+          { questionId: "q4", prompt: "Q4?", options: ["a", "b", "c", "d"], correct_index: 3 },
+          { questionId: "q5", prompt: "Q5?", options: ["a", "b", "c", "d"], correct_index: 0 },
+        ],
+      },
     });
 
     const ownerDb = {
@@ -213,8 +219,8 @@ describe("content.service unit tests", () => {
     const pathId = "11111111-1111-4111-8111-111111111111";
 
     vi.mocked(generate)
-      .mockResolvedValueOnce({ topics: ["Only One", "Two"] })
-      .mockResolvedValueOnce({ topics: ["Topic 1", "Topic 2", "Topic 3", "Topic 4"] });
+      .mockResolvedValueOnce({ success: true, data: { topics: ["Only One", "Two"] } })
+      .mockResolvedValueOnce({ success: true, data: { topics: ["Topic 1", "Topic 2", "Topic 3", "Topic 4"] } });
 
     const dbSuccess = {
       query: vi
@@ -238,8 +244,8 @@ describe("content.service unit tests", () => {
     expect(outline.topics).toEqual(["Topic 1", "Topic 2", "Topic 3", "Topic 4"]);
 
     vi.mocked(generate)
-      .mockResolvedValueOnce({ topics: ["Too Few"] })
-      .mockResolvedValueOnce({ topics: ["1", "2", "3", "4", "5", "6", "7"] });
+      .mockResolvedValueOnce({ success: true, data: { topics: ["Too Few"] } })
+      .mockResolvedValueOnce({ success: true, data: { topics: ["1", "2", "3", "4", "5", "6", "7"] } });
 
     const dbFail = {
       query: vi

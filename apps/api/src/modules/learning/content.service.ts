@@ -158,13 +158,14 @@ export async function getTopicOutline(
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const response = await generate<{ topics?: unknown }>("outline", {
+      // The AI service wraps every answer: { success, data: { ... }, prompt_version, provider }.
+      const response = await generate<{ data?: { topics?: unknown } }>("outline", {
         task: "outline",
         skillKey: cleanSkill,
         level,
         promptVersion,
       });
-      const topics = validateOutlineTopics(response.topics);
+      const topics = validateOutlineTopics(response.data?.topics);
 
       const inserted = await db.query<{
         outline_id: string;
@@ -242,14 +243,18 @@ export async function getTopicLesson(
   }
 
   try {
-    const raw = await generate<{ content?: unknown }>("lesson", {
+    const raw = await generate<{ data?: { content?: unknown } }>("lesson", {
       task: "lesson",
       skillKey: cleanSkill,
       level: params.level,
       topic: cleanTopic,
       promptVersion,
     });
-    const content = validateLessonContent(raw.content);
+    // The AI service speaks snake_case (code_examples); the API and the web app use codeExamples.
+    const aiContent = raw.data?.content as Record<string, unknown> | undefined;
+    const content = validateLessonContent(
+      aiContent && { ...aiContent, codeExamples: aiContent.codeExamples ?? aiContent.code_examples },
+    );
 
     const inserted = await db.query<{
       lesson_id: string;
@@ -296,14 +301,14 @@ export async function generateLessonCheckQuestions(
 
   let rawQuestions: unknown;
   try {
-    const res = await generate<{ questions?: unknown }>("lesson_check", {
+    const res = await generate<{ data?: { questions?: unknown } }>("lesson_check", {
       task: "lesson_check",
       skillKey: cleanSkill,
       level: params.level,
       topic: `${cleanTopic}${params.seedSalt ? ` [${params.seedSalt}]` : ""}`,
       promptVersion: env.promptVersion,
     });
-    rawQuestions = res.questions;
+    rawQuestions = res.data?.questions;
   } catch {
     throw unavailable("Try again in a moment", "ai");
   }
@@ -314,7 +319,7 @@ export async function generateLessonCheckQuestions(
         questionId: z.string().optional(),
         prompt: z.string().trim().min(1),
         options: z.array(z.string().trim().min(1)).length(4),
-        correctOption: z.number().int().min(0).max(3),
+        correct_index: z.number().int().min(0).max(3), // the AI service field name
       }),
     )
     .length(5)
@@ -334,7 +339,7 @@ export async function generateLessonCheckQuestions(
       prompt: item.prompt,
       options: item.options,
     });
-    answerKey.set(qid, item.correctOption);
+    answerKey.set(qid, item.correct_index);
   }
 
   return { questions, answerKey };

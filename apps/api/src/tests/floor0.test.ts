@@ -83,6 +83,32 @@ describe("error contract", () => {
     expect(out.body.error).toMatchObject({ code: "INTERNAL_ERROR", retryable: false });
     expect(out.body.error.service).toBeUndefined();
   });
+
+  it("answers a malformed id that reaches Postgres (22P02) with 400, not 500", () => {
+    const out = runHandler(pgError("22P02"));
+    expect(out.status).toBe(400);
+    expect(out.body.error).toMatchObject({ code: "VALIDATION_ERROR", retryable: false });
+    expect(out.body.error.service).toBeUndefined();
+  });
+
+  // Milestone security pass: a bad or huge request body is the client's mistake, not a 500.
+  it("answers malformed JSON with 400 VALIDATION_ERROR", async () => {
+    const res = await request(createApp())
+      .post("/api/v1/roles/suggest")
+      .set("Content-Type", "application/json")
+      .send('{"a":');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: "VALIDATION_ERROR", retryable: false });
+  });
+
+  it("answers a body over 1 MB with 400 VALIDATION_ERROR", async () => {
+    const res = await request(createApp())
+      .post("/api/v1/roles/suggest")
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ x: "A".repeat(1_100_000) }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: "VALIDATION_ERROR", message: "Request body is too large" });
+  });
 });
 
 describe("request context", () => {

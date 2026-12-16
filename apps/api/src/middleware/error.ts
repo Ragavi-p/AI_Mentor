@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { ZodError } from "zod";
-import { ApiError, timeout, unavailable } from "../errors";
+import { ApiError, badRequest, timeout, unavailable } from "../errors";
 
 const DB_DOWN = "The database is not answering. Try again in a moment.";
 const DB_BUSY = "The database is busy. Try again in a moment.";
@@ -9,6 +9,7 @@ const DB_BUSY = "The database is busy. Try again in a moment.";
 function fromDbError(err: unknown): ApiError | null {
   if (!(err instanceof Error)) return null;
   const code = (err as Error & { code?: unknown }).code;
+  if (code === "22P02") return badRequest("That id or value is not valid"); // e.g. a non-UUID id in the URL
   if (code === "57014") return timeout("db"); // statement_timeout
   if (code === "55P03" || code === "40P01" || code === "40001") return unavailable(DB_BUSY, "db"); // lock wait, deadlock, serialization
   if (typeof code === "string" && /^(08|57P0)/.test(code)) return unavailable(DB_DOWN, "db"); // connection lost, server shutting down
@@ -45,6 +46,14 @@ export function errorHandler(
       err.issues,
     );
     res.status(body.status).json(body.toBody());
+    return;
+  }
+
+  // express.json() failures carry a `type`; they are the client's mistake, so 400 not 500.
+  const bodyType = (err as { type?: unknown } | null)?.type;
+  if (bodyType === "entity.parse.failed" || bodyType === "entity.too.large") {
+    const message = bodyType === "entity.too.large" ? "Request body is too large" : "Request body is not valid JSON";
+    res.status(400).json(badRequest(message).toBody());
     return;
   }
 

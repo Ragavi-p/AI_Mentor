@@ -23,7 +23,10 @@ export function RolesPage() {
   const [errorText, setErrorText] = useState("");
   const { data, isPending, error, refetch } = useQuery({
     queryKey: ["role-suggestions"],
-    queryFn: () => apiFetch<{ suggestions: Suggestion[] }>("/roles/suggest"),
+    queryFn: () =>
+      apiFetch<{ suggestions: Suggestion[] }>("/roles/suggest", {
+        method: "POST",
+      }),
   });
 
   const choose = useMutation({

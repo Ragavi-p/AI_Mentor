@@ -40,10 +40,10 @@ learningRouter.get(
 );
 learningRouter.post(
   "/topics/complete",
-  validateBody(z.object({ pathId: z.string().uuid(), topic: z.string().min(1) })),
+  validateBody(z.object({ pathId: z.string().uuid(), topic: z.string().min(1), skillKey: z.string().min(1).optional() })),
   handle(async (req, res) => {
-    const { pathId, topic } = res.locals.body as { pathId: string; topic: string };
-    res.json(await markTopicDone(getPool(), req.claims!.sub, pathId, topic));
+    const { pathId, topic, skillKey } = res.locals.body as { pathId: string; topic: string; skillKey?: string };
+    res.json(await markTopicDone(getPool(), req.claims!.sub, pathId, topic, skillKey));
   }),
 );
 learningRouter.post(

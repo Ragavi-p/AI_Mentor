@@ -1,6 +1,7 @@
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
+import { env } from "./config/env";
 import { getFlags } from "./config/flags";
 import { notFound } from "./errors";
 import { adminRouter } from "./modules/admin/admin.routes";
@@ -42,7 +43,10 @@ export function createApp(deps: AppDependencies = {}): express.Express {
 
   app.disable("x-powered-by");
   app.use(helmet());
-  app.use(cors());
+  // Production only allows the origins listed in CORS_ORIGINS; development stays open.
+  app.use(cors(env.nodeEnv === "production" || env.corsOrigins.length
+    ? { origin: env.corsOrigins }
+    : undefined));
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/health", (_req, res) => {

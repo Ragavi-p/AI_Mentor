@@ -4,6 +4,7 @@ import { generate } from "../../ai/client";
 import { ensureCatalog, skillIdForKey } from "../../db/catalog";
 import { query } from "../../db/pool";
 import { badRequest, forbidden, unprocessable } from "../../errors";
+import { upsertTopicDone } from "../path/topicDone";
 
 export type QuizMode = "initial" | "retest" | "lesson_check";
 
@@ -199,11 +200,8 @@ export async function submitQuiz(userId: string, quizId: string, answers: unknow
     );
   }
   if (passed && quiz.quiz_mode === "lesson_check" && quiz.path_id && quiz.topic) {
-    await query(
-      `INSERT INTO topic_progress (path_id, topic, done) VALUES ($1, $2, true)
-       ON CONFLICT (path_id, topic) DO UPDATE SET done = true`,
-      [quiz.path_id, quiz.topic],
-    );
+    const skill = await query<{ skill_key: string }>("SELECT skill_key FROM skills WHERE skill_id = $1", [quiz.skill_id]);
+    await upsertTopicDone(quiz.path_id, skill[0].skill_key, quiz.topic);
   }
 
   return {

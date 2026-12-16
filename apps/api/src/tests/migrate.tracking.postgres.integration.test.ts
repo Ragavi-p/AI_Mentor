@@ -9,22 +9,19 @@ import { env } from "../config/env";
 import {
   ALL_MERGED_BASELINE_MIGRATIONS,
   BASELINE_001_TO_007_MIGRATIONS,
-  MIGRATION_007_AUTH_NAME,
   MIGRATION_008_NAME,
-  MIGRATION_008_WORKFLOW_NAME,
-  MIGRATION_009_REVIEWS_NAME,
+  MIGRATION_010_WORKFLOW_NAME,
 } from "../db/baseline";
 import { getMigrationStatus, migrate } from "../db/migrate";
 import { closePool, getPool } from "../db/pool";
 
-const BASELINE_007_MERGED = [
-  ...BASELINE_001_TO_007_MIGRATIONS.slice(0, 6),
-  MIGRATION_007_AUTH_NAME,
-  BASELINE_001_TO_007_MIGRATIONS[6],
-];
+const BASELINE_007_MERGED = [...BASELINE_001_TO_007_MIGRATIONS];
 const BASELINE_008_MERGED = [...BASELINE_007_MERGED, MIGRATION_008_NAME];
-const BASELINE_008_WORKFLOW_MERGED = [...BASELINE_008_MERGED, MIGRATION_008_WORKFLOW_NAME];
 const ALL_MERGED = [...ALL_MERGED_BASELINE_MIGRATIONS];
+// Files the untracked-baseline inspector recognises; later migrations are only ever tracked.
+const INSPECTABLE = ALL_MERGED.slice(0, ALL_MERGED.indexOf(MIGRATION_010_WORKFLOW_NAME) + 1);
+const AFTER_007 = ALL_MERGED.slice(BASELINE_007_MERGED.length);
+const AFTER_008 = ALL_MERGED.slice(BASELINE_008_MERGED.length);
 
 const runPgTests = process.env.RUN_PG_TESTS === "1";
 
@@ -159,11 +156,7 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     const preStatus = await getMigrationStatus();
     expect(preStatus.trackingTableExists).toBe(false);
     expect(preStatus.applied).toEqual(BASELINE_007_MERGED);
-    expect(preStatus.pending).toEqual([
-      MIGRATION_008_NAME,
-      MIGRATION_008_WORKFLOW_NAME,
-      MIGRATION_009_REVIEWS_NAME,
-    ]);
+    expect(preStatus.pending).toEqual(AFTER_007);
     const preTracking = await pool.query<{ exists: boolean }>(
       `SELECT to_regclass('public.schema_migrations') IS NOT NULL AS exists`,
     );
@@ -176,20 +169,12 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     const emptyTableStatus = await getMigrationStatus();
     expect(emptyTableStatus.trackingTableExists).toBe(true);
     expect(emptyTableStatus.applied).toEqual(BASELINE_007_MERGED);
-    expect(emptyTableStatus.pending).toEqual([
-      MIGRATION_008_NAME,
-      MIGRATION_008_WORKFLOW_NAME,
-      MIGRATION_009_REVIEWS_NAME,
-    ]);
+    expect(emptyTableStatus.pending).toEqual(AFTER_007);
     const rowCount = await pool.query<{ count: string }>(`SELECT count(*) FROM schema_migrations`);
     expect(Number(rowCount.rows[0]?.count)).toBe(0);
 
     const executed = await migrate("up");
-    expect(executed).toEqual([
-      MIGRATION_008_NAME,
-      MIGRATION_008_WORKFLOW_NAME,
-      MIGRATION_009_REVIEWS_NAME,
-    ]);
+    expect(executed).toEqual(AFTER_007);
 
     const status = await getMigrationStatus();
     expect(status.applied).toEqual(ALL_MERGED);
@@ -231,14 +216,14 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     const preStatus008 = await getMigrationStatus();
     expect(preStatus008.trackingTableExists).toBe(false);
     expect(preStatus008.applied).toEqual(BASELINE_008_MERGED);
-    expect(preStatus008.pending).toEqual([MIGRATION_008_WORKFLOW_NAME, MIGRATION_009_REVIEWS_NAME]);
+    expect(preStatus008.pending).toEqual(AFTER_008);
     const preTracking = await pool.query<{ exists: boolean }>(
       `SELECT to_regclass('public.schema_migrations') IS NOT NULL AS exists`,
     );
     expect(preTracking.rows[0]?.exists).toBe(false);
 
     const executed008 = await migrate("up");
-    expect(executed008).toEqual([MIGRATION_008_WORKFLOW_NAME, MIGRATION_009_REVIEWS_NAME]);
+    expect(executed008).toEqual(AFTER_008);
 
     const statusAfter008 = await getMigrationStatus();
     expect(statusAfter008.applied).toEqual(ALL_MERGED);
@@ -251,7 +236,7 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
 
     // Case B: Full untracked 001-009 database baselines with zero SQL re-execution.
     await resetPublicSchema();
-    for (const file of ALL_MERGED) {
+    for (const file of INSPECTABLE) {
       await getPool().query(readUpSql(file));
     }
     await getPool().query(
@@ -261,15 +246,41 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
 
     const preStatus009 = await getMigrationStatus();
     expect(preStatus009.trackingTableExists).toBe(false);
-    expect(preStatus009.applied).toEqual(ALL_MERGED);
-    expect(preStatus009.pending).toEqual([]);
+    expect(preStatus009.applied).toEqual(INSPECTABLE);
+    expect(preStatus009.pending).toEqual(ALL_MERGED.slice(INSPECTABLE.length));
 
     const executed009 = await migrate("up");
-    expect(executed009).toEqual([]);
+    expect(executed009).toEqual(ALL_MERGED.slice(INSPECTABLE.length));
 
     const status009 = await getMigrationStatus();
     expect(status009.applied).toEqual(ALL_MERGED);
     expect(status009.pending).toEqual([]);
+  });
+
+  it("adopts the history table docker/migrate.mjs left behind (filename + checksum) instead of crashing on it", async () => {
+    const pool = getPool();
+    for (const file of INSPECTABLE) {
+      await pool.query(readUpSql(file));
+    }
+    await pool.query(
+      `CREATE TABLE schema_migrations (filename text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`,
+    );
+    await pool.query(
+      `INSERT INTO schema_migrations (filename, checksum) VALUES ('007_auth.sql', 'a'), ('008_workflow.sql', 'b')`,
+    );
+
+    const executed = await migrate("up");
+    expect(executed).toEqual(ALL_MERGED.slice(INSPECTABLE.length));
+
+    const status = await getMigrationStatus();
+    expect(status.trackingColumn).toBe("migration_name");
+    expect(status.applied).toEqual(ALL_MERGED);
+
+    // The docker history is kept, renamed, not deleted.
+    const legacy = await pool.query<{ filename: string }>(
+      `SELECT filename FROM schema_migrations_legacy ORDER BY filename`,
+    );
+    expect(legacy.rows.map((r) => r.filename)).toEqual(["007_auth.sql", "008_workflow.sql"]);
   });
 
   it("serializes two concurrent CLI migration processes cleanly using PostgreSQL advisory locks", async () => {
@@ -396,13 +407,13 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     await getPool().query(`ALTER TABLE quiz_results ALTER COLUMN score DROP NOT NULL`);
     await expect(migrate("up")).rejects.toThrow(/partially applied 008/i);
 
-    // Case 9: Partially applied 008_workflow (student_profile.target_role without quiz_results columns).
+    // Case 9: Partially applied 010_workflow (student_profile.target_role without quiz_results columns).
     await seedUntracked007();
     await getPool().query(readUpSql(MIGRATION_008_NAME));
     await getPool().query(
       `ALTER TABLE student_profile ADD COLUMN target_role text NOT NULL DEFAULT 'not_sure'`,
     );
-    await expect(migrate("up")).rejects.toThrow(/partially applied 008_workflow/i);
+    await expect(migrate("up")).rejects.toThrow(/partially applied 010_workflow/i);
   }, 20000);
 
   it("supports CLI --steps and direction commands and releases advisory lock on failed up migration", async () => {
@@ -468,19 +479,20 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     await migrate("up");
     const pool = getPool();
 
+    const top = ALL_MERGED[ALL_MERGED.length - 1];
     const rolledOne = await migrate("down", { steps: 1 });
-    expect(rolledOne).toEqual([MIGRATION_009_REVIEWS_NAME]);
+    expect(rolledOne).toEqual([top]);
 
     let status = await getMigrationStatus();
-    expect(status.applied).toEqual(BASELINE_008_WORKFLOW_MERGED);
-    expect(status.pending).toEqual([MIGRATION_009_REVIEWS_NAME]);
+    expect(status.applied).toEqual(ALL_MERGED.slice(0, -1));
+    expect(status.pending).toEqual([top]);
 
     const reapplied = await migrate("up");
-    expect(reapplied).toEqual([MIGRATION_009_REVIEWS_NAME]);
+    expect(reapplied).toEqual([top]);
 
-    // Roll back 009 and 008_workflow so 008_phase1_schema_fixes is top migration, then verify failed rollback.
-    const rolledTwo = await migrate("down", { steps: 2 });
-    expect(rolledTwo).toEqual([MIGRATION_009_REVIEWS_NAME, MIGRATION_008_WORKFLOW_NAME]);
+    // Roll back everything after 008_phase1_schema_fixes so it is the top migration, then verify failed rollback.
+    const rolledToEight = await migrate("down", { steps: AFTER_008.length });
+    expect(rolledToEight).toEqual([...AFTER_008].reverse());
 
     const [u] = (
       await pool.query<{ user_id: string }>(
@@ -508,7 +520,7 @@ describe.runIf(runPgTests)("Migration tracking (schema_migrations) — Dedicated
     await pool.query(`DELETE FROM users WHERE user_id = $1`, [u.user_id]);
 
     const restoredAll = await migrate("up");
-    expect(restoredAll).toEqual([MIGRATION_008_WORKFLOW_NAME, MIGRATION_009_REVIEWS_NAME]);
+    expect(restoredAll).toEqual(AFTER_008);
 
     const rolledAll = await migrate("down");
     expect(rolledAll).toEqual([...ALL_MERGED].reverse());

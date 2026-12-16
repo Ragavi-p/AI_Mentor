@@ -4,10 +4,11 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { env } from "../config/env";
 import {
   type BaselineState,
-  MIGRATION_007_AUTH_NAME,
+  BASELINE_001_TO_007_MIGRATIONS,
+  LEGACY_HISTORY_TABLE,
   MIGRATION_008_NAME,
-  MIGRATION_008_WORKFLOW_NAME,
   MIGRATION_009_REVIEWS_NAME,
+  MIGRATION_010_WORKFLOW_NAME,
   inspectUntrackedDatabaseBaseline,
 } from "./baseline";
 import { closePool, getPool } from "./pool";
@@ -264,38 +265,10 @@ export function getExpectedBaselineNames(
   files: string[],
 ): string[] {
   const fileSet = new Set(files);
-  const baselineNames: string[] = [
-    "001_identity.sql",
-    "002_reference_catalog.sql",
-    "003_skill_verification.sql",
-    "004_learning.sql",
-    "005_reusable_content.sql",
-    "006_operational_tables.sql",
-  ];
-
-  // main introduced 007_auth.sql (users.password_hash), which is a strict subset of
-  // 007_auth_columns.sql and sorts before it alphabetically. Include it when present in
-  // the migrations directory so baselined 007+ databases form a valid contiguous prefix.
-  if (fileSet.has(MIGRATION_007_AUTH_NAME)) {
-    baselineNames.push(MIGRATION_007_AUTH_NAME);
-  }
-  baselineNames.push("007_auth_columns.sql");
-
-  if (
-    state === "baseline_008" ||
-    state === "baseline_008_workflow" ||
-    state === "baseline_009"
-  ) {
-    baselineNames.push(MIGRATION_008_NAME);
-  }
-
-  if (state === "baseline_008_workflow" || state === "baseline_009") {
-    baselineNames.push(MIGRATION_008_WORKFLOW_NAME);
-  }
-
-  if (state === "baseline_009") {
-    baselineNames.push(MIGRATION_009_REVIEWS_NAME);
-  }
+  const baselineNames: string[] = [...BASELINE_001_TO_007_MIGRATIONS];
+  if (state !== "baseline_007") baselineNames.push(MIGRATION_008_NAME);
+  if (state === "baseline_009" || state === "baseline_010") baselineNames.push(MIGRATION_009_REVIEWS_NAME);
+  if (state === "baseline_010") baselineNames.push(MIGRATION_010_WORKFLOW_NAME);
 
   for (const name of baselineNames) {
     if (!fileSet.has(name)) {
@@ -376,6 +349,16 @@ export async function migrate(
   const client = await getPool().connect();
 
   return runWithAdvisoryLock(client, async (markUnsafe) => {
+    // A docker/migrate.mjs history table (filename + checksum) would crash the migration_name
+    // queries below. Move it aside, keep it, and let the schema inspector baseline the real state.
+    const dockerHistory = await client.query(
+      `SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'schema_migrations' AND column_name = 'filename'`,
+    );
+    if (dockerHistory.rowCount) {
+      await client.query(`ALTER TABLE schema_migrations RENAME TO ${LEGACY_HISTORY_TABLE}`);
+      console.log(`[migrate] moved docker/migrate.mjs history to ${LEGACY_HISTORY_TABLE}`);
+    }
     await ensureSchemaMigrationsTable(client);
     const recorded = await syncUntrackedBaseline(client, files, markUnsafe);
     const recordedSet = new Set(recorded);

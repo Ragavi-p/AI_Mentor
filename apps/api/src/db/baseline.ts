@@ -4,8 +4,8 @@ export type BaselineState =
   | "empty"
   | "baseline_007"
   | "baseline_008"
-  | "baseline_008_workflow"
-  | "baseline_009";
+  | "baseline_009"
+  | "baseline_010";
 
 interface ColumnSpec {
   name: string;
@@ -38,9 +38,10 @@ interface TableSpec {
   indexes?: IndexSpec[];
 }
 
-export const MIGRATION_007_AUTH_NAME = "007_auth.sql";
-export const MIGRATION_008_WORKFLOW_NAME = "008_workflow.sql";
 export const MIGRATION_009_REVIEWS_NAME = "009_reviews.sql";
+export const MIGRATION_010_WORKFLOW_NAME = "010_workflow.sql";
+/** docker/migrate.mjs kept filename+checksum history under schema_migrations; the runner moves it here. */
+export const LEGACY_HISTORY_TABLE = "schema_migrations_legacy";
 
 export const BASELINE_001_TO_007_MIGRATIONS = [
   "001_identity.sql",
@@ -61,11 +62,12 @@ export const ALL_MERGED_BASELINE_MIGRATIONS = [
   "004_learning.sql",
   "005_reusable_content.sql",
   "006_operational_tables.sql",
-  MIGRATION_007_AUTH_NAME,
   "007_auth_columns.sql",
   MIGRATION_008_NAME,
-  MIGRATION_008_WORKFLOW_NAME,
   MIGRATION_009_REVIEWS_NAME,
+  MIGRATION_010_WORKFLOW_NAME,
+  "011_quiz_path_rebuild.sql",
+  "012_backfill_target_role.sql",
 ] as const;
 
 const BASELINE_SPECS: TableSpec[] = [
@@ -765,7 +767,7 @@ export async function inspectUntrackedDatabaseBaseline(client: PoolClient): Prom
   const issues: string[] = [];
 
   for (const tableName of existingTables) {
-    if (tableName !== "schema_migrations" && !knownTables.has(tableName)) {
+    if (tableName !== "schema_migrations" && tableName !== LEGACY_HISTORY_TABLE && !knownTables.has(tableName)) {
       issues.push(
         `Unexpected table "${tableName}" exists in public schema; refusing unsafe automatic baseline`,
       );
@@ -868,7 +870,7 @@ export async function inspectUntrackedDatabaseBaseline(client: PoolClient): Prom
     hasTopicOrderCheck &&
     hasValidTopicOrderIndex;
 
-  // Verify 008_workflow state on student_profile + quiz_results.
+  // Verify 010_workflow state on student_profile + quiz_results.
   const targetRoleCol = studentProfileCols.get("target_role");
   const hasAnyWorkflowColumn =
     targetRoleCol !== undefined || QUIZ_RESULTS_WORKFLOW_COLUMNS.some((c) => quizCols.has(c.name));
@@ -907,16 +909,18 @@ export async function inspectUntrackedDatabaseBaseline(client: PoolClient): Prom
     return "baseline_007";
   }
 
-  if (isPost008 && hasNoWorkflow && !hasReviewsTable) {
+  // Workflow without reviews is the old main order (workflow was 008); 010_workflow is guarded,
+  // so baselining at 008 lets 009 run and 010 re-run as a no-op.
+  if (isPost008 && !hasReviewsTable && (hasNoWorkflow || hasFullWorkflow)) {
     return "baseline_008";
   }
 
-  if (isPost008 && hasFullWorkflow && !hasReviewsTable) {
-    return "baseline_008_workflow";
+  if (isPost008 && hasNoWorkflow && hasReviewsTable) {
+    return "baseline_009";
   }
 
   if (isPost008 && hasFullWorkflow && hasReviewsTable) {
-    return "baseline_009";
+    return "baseline_010";
   }
 
   if (!isPre008 && !isPost008) {
@@ -927,11 +931,11 @@ export async function inspectUntrackedDatabaseBaseline(client: PoolClient): Prom
 
   if (!hasNoWorkflow && !hasFullWorkflow) {
     throw new Error(
-      "Database has a partially applied 008_workflow schema state; refusing to baseline automatically.",
+      "Database has a partially applied 010_workflow schema state; refusing to baseline automatically.",
     );
   }
 
   throw new Error(
-    "Database schema mixes migration versions out of order (008_workflow / 009_reviews require 008_phase1_schema_fixes); refusing to baseline automatically.",
+    "Database schema mixes migration versions out of order (009_reviews / 010_workflow require 008_phase1_schema_fixes); refusing to baseline automatically.",
   );
 }

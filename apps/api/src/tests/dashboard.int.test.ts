@@ -217,7 +217,7 @@ describe("GET /api/v1/learning/dashboard (FR-B17 to FR-B20)", () => {
     );
 
     const migration = fs.readFileSync(
-      path.join(repoRoot, "db", "migrations", "010_backfill_target_role.sql"),
+      path.join(repoRoot, "db", "migrations", "012_backfill_target_role.sql"),
       "utf8",
     ).split(/^--\s*\+down\s*$/m)[0];
 

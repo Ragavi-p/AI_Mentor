@@ -4,10 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ALL_MERGED_BASELINE_MIGRATIONS,
   BASELINE_001_TO_007_MIGRATIONS,
-  MIGRATION_007_AUTH_NAME,
   MIGRATION_008_NAME,
-  MIGRATION_008_WORKFLOW_NAME,
   MIGRATION_009_REVIEWS_NAME,
+  MIGRATION_010_WORKFLOW_NAME,
   inspectUntrackedDatabaseBaseline,
 } from "../db/baseline";
 import {
@@ -345,7 +344,7 @@ function makeMockClient(state: Record<string, MockTableState>): PoolClient {
 }
 
 describe("Migration runner unit tests", () => {
-  it("resolves db/migrations with chronological baseline and incoming main migrations without executing on import", () => {
+  it("resolves db/migrations in file order without executing on import", () => {
     const dir = getDefaultMigrationsDir();
     const files = fs
       .readdirSync(dir)
@@ -354,39 +353,31 @@ describe("Migration runner unit tests", () => {
 
     expect(files).toEqual([...ALL_MERGED_BASELINE_MIGRATIONS]);
     expect(BASELINE_001_TO_007_MIGRATIONS[6]).toBe("007_auth_columns.sql");
-    expect(files).toContain(MIGRATION_007_AUTH_NAME);
+    expect(files).not.toContain("007_auth.sql");
     expect(files).toContain(MIGRATION_008_NAME);
-    expect(files).toContain(MIGRATION_008_WORKFLOW_NAME);
     expect(files).toContain(MIGRATION_009_REVIEWS_NAME);
+    expect(files).toContain(MIGRATION_010_WORKFLOW_NAME);
   });
 
   describe("getExpectedBaselineNames (historical baseline + merged main alignment)", () => {
     const preMergeFiles = [...BASELINE_001_TO_007_MIGRATIONS, MIGRATION_008_NAME];
     const mergedFiles = [...ALL_MERGED_BASELINE_MIGRATIONS];
 
-    it("resolves pre-merge baseline sequences when 007_auth.sql is absent", () => {
+    it("resolves pre-merge baseline sequences", () => {
       expect(getExpectedBaselineNames("baseline_007", preMergeFiles)).toEqual([
         ...BASELINE_001_TO_007_MIGRATIONS,
       ]);
       expect(getExpectedBaselineNames("baseline_008", preMergeFiles)).toEqual(preMergeFiles);
     });
 
-    it("includes 007_auth.sql alongside 007_auth_columns.sql and supports main workflow/reviews baselines", () => {
+    it("follows file order 008 -> 009_reviews -> 010_workflow and never baselines past 010", () => {
       expect(getExpectedBaselineNames("baseline_007", mergedFiles)).toEqual([
-        "001_identity.sql",
-        "002_reference_catalog.sql",
-        "003_skill_verification.sql",
-        "004_learning.sql",
-        "005_reusable_content.sql",
-        "006_operational_tables.sql",
-        "007_auth.sql",
-        "007_auth_columns.sql",
+        ...BASELINE_001_TO_007_MIGRATIONS,
       ]);
-      expect(getExpectedBaselineNames("baseline_008", mergedFiles)).toEqual(mergedFiles.slice(0, 9));
-      expect(getExpectedBaselineNames("baseline_008_workflow", mergedFiles)).toEqual(
-        mergedFiles.slice(0, 10),
-      );
-      expect(getExpectedBaselineNames("baseline_009", mergedFiles)).toEqual(mergedFiles);
+      expect(getExpectedBaselineNames("baseline_008", mergedFiles)).toEqual(mergedFiles.slice(0, 8));
+      expect(getExpectedBaselineNames("baseline_009", mergedFiles)).toEqual(mergedFiles.slice(0, 9));
+      expect(getExpectedBaselineNames("baseline_010", mergedFiles)).toEqual(mergedFiles.slice(0, 10));
+      expect(mergedFiles[9]).toBe(MIGRATION_010_WORKFLOW_NAME);
     });
   });
 
@@ -477,7 +468,7 @@ describe("Migration runner unit tests", () => {
       );
     });
 
-    it("detects baseline_008_workflow and baseline_009 states cleanly and rejects partial workflow/reviews schemas", async () => {
+    it("maps workflow/reviews schemas onto the 008 -> 009 -> 010 file order and rejects partial workflow", async () => {
       const workflowState = createCanonicalPost008MockState();
       workflowState.student_profile.columns.push({
         column_name: "target_role",
@@ -528,8 +519,9 @@ describe("Migration runner unit tests", () => {
         where_predicate: null,
       });
 
+      // Workflow without reviews (old main order): baseline 008; 009 runs, guarded 010 re-runs as a no-op.
       await expect(inspectUntrackedDatabaseBaseline(makeMockClient(workflowState))).resolves.toBe(
-        "baseline_008_workflow",
+        "baseline_008",
       );
 
       const reviewsState = structuredClone(workflowState);
@@ -579,7 +571,7 @@ describe("Migration runner unit tests", () => {
       };
 
       await expect(inspectUntrackedDatabaseBaseline(makeMockClient(reviewsState))).resolves.toBe(
-        "baseline_009",
+        "baseline_010",
       );
 
       // Partial 008_workflow (target_role without quiz_results workflow columns).
@@ -590,15 +582,15 @@ describe("Migration runner unit tests", () => {
         udt_name: "text",
       });
       await expect(inspectUntrackedDatabaseBaseline(makeMockClient(partialWorkflow))).rejects.toThrow(
-        /partially applied 008_workflow/i,
+        /partially applied 010_workflow/i,
       );
 
-      // reviews present without 008_workflow applied.
+      // Reviews without workflow is now a valid prefix (009 sorts before 010).
       const reviewsWithoutWorkflow = createCanonicalPost008MockState();
       reviewsWithoutWorkflow.reviews = structuredClone(reviewsState.reviews);
       await expect(
         inspectUntrackedDatabaseBaseline(makeMockClient(reviewsWithoutWorkflow)),
-      ).rejects.toThrow(/out of order/i);
+      ).resolves.toBe("baseline_009");
     });
   });
 

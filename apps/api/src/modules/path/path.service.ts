@@ -1,6 +1,7 @@
 import type { Level } from "@ai-mentor/shared";
 import type { Pool } from "pg";
 import { badRequest, notFound, unauthorized } from "../../errors";
+import { lockLearner } from "../../db/pool";
 import { learnerIdSchema } from "../dashboard/dashboard.schema";
 import { loadFoundationSkills } from "../dashboard/dashboard.service";
 import {
@@ -92,6 +93,8 @@ export async function generatePath(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Two clicks at once would both see no path and insert two (Floor 0 race test).
+    await lockLearner(client, studentId);
     await client.query("DELETE FROM learning_path WHERE student_id = $1 AND role_id <> $2", [studentId, roleId]);
     const existing = await client.query<{ path_id: string }>(
       "SELECT path_id FROM learning_path WHERE student_id = $1 AND role_id = $2 ORDER BY created_at DESC LIMIT 1",

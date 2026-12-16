@@ -195,9 +195,9 @@ export async function getTopicOutline(
   }
 
   if (lastError) {
-    throw unavailable("Try again in a moment");
+    throw unavailable("Try again in a moment", "ai");
   }
-  throw unavailable("Try again in a moment");
+  throw unavailable("Try again in a moment", "ai");
 }
 
 export async function getTopicLesson(
@@ -277,7 +277,7 @@ export async function getTopicLesson(
       promptVersion: saved.prompt_version,
     };
   } catch {
-    throw unavailable("Try again in a moment");
+    throw unavailable("Try again in a moment", "ai");
   }
 }
 
@@ -305,7 +305,7 @@ export async function generateLessonCheckQuestions(
     });
     rawQuestions = res.questions;
   } catch {
-    throw unavailable("Try again in a moment");
+    throw unavailable("Try again in a moment", "ai");
   }
 
   const parsedList = z

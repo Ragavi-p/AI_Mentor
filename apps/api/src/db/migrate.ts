@@ -158,6 +158,8 @@ export async function runWithAdvisoryLock<T>(
   };
 
   try {
+    // Migrations and the wait behind another migrator may outlast the API's 5 s / 3 s limits (pool.ts).
+    await client.query("SET statement_timeout = 0; SET lock_timeout = 0");
     await client.query(`SELECT pg_advisory_lock($1, $2)`, [
       MIGRATION_LOCK_KEY_1,
       MIGRATION_LOCK_KEY_2,
@@ -185,6 +187,15 @@ export async function runWithAdvisoryLock<T>(
         }
       } catch (unlockError) {
         markUnsafe("advisory unlock", unlockError);
+      }
+    }
+
+    if (!discardClient) {
+      try {
+        // Hand the connection back with the pool's limits restored.
+        await client.query("RESET statement_timeout; RESET lock_timeout");
+      } catch (resetError) {
+        markUnsafe("limit reset", resetError);
       }
     }
 

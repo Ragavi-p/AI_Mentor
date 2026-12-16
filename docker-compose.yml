@@ -5,6 +5,11 @@ name: ai-mentor
 services:
   postgres:
     image: postgres:16-alpine
+    # Dotted .internal names: a stopped service then fails lookup in ms (bare names wait 5 s on
+    # Docker DNS) and can never resolve to a public host ("ai" is a real top-level domain).
+    networks:
+      default:
+        aliases: [postgres.internal]
     environment:
       POSTGRES_USER: ai_mentor
       POSTGRES_PASSWORD: ai_mentor
@@ -22,6 +27,9 @@ services:
 
   redis:
     image: redis:7-alpine
+    networks:
+      default:
+        aliases: [redis.internal]
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
       - "6379:6379"
@@ -39,7 +47,7 @@ services:
       dockerfile: docker/Dockerfile.api
     env_file: .env
     environment:
-      DATABASE_URL: postgres://ai_mentor:ai_mentor@postgres:5432/ai_mentor
+      DATABASE_URL: postgres://ai_mentor:ai_mentor@postgres.internal:5432/ai_mentor
     volumes:
       - ./db:/app/db:ro
     depends_on:
@@ -50,6 +58,9 @@ services:
     command: ["npm", "run", "migrate", "--workspace", "@ai-mentor/api"]
 
   ai:
+    networks:
+      default:
+        aliases: [ai.internal]
     build:
       context: .
       dockerfile: docker/Dockerfile.ai
@@ -78,9 +89,9 @@ services:
     env_file: .env
     environment:
       PORT: 4000
-      DATABASE_URL: postgres://ai_mentor:ai_mentor@postgres:5432/ai_mentor
-      REDIS_URL: redis://redis:6379
-      AI_SERVICE_URL: http://ai:8000
+      DATABASE_URL: postgres://ai_mentor:ai_mentor@postgres.internal:5432/ai_mentor
+      REDIS_URL: redis://redis.internal:6379
+      AI_SERVICE_URL: http://ai.internal:8000
       FEATURE_FLAGS_PATH: /app/config/feature-flags.json
     ports:
       - "4000:4000"

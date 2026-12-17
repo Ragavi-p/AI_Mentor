@@ -58,6 +58,20 @@ services:
     # One runner for compose, CI and laptops (apps/api/src/db/migrate.ts); it adopts docker/migrate.mjs history.
     command: ["npm", "run", "migrate", "--workspace", "@ai-mentor/api"]
 
+  # Local only: shared teammate login ai_mentor_editor / editor_demo (add and edit rows, no deletes
+  # or schema changes). See db/dev/editor-role.sql. Never part of a staging or production deploy.
+  dev-editor:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: ai_mentor
+    volumes:
+      - ./db/dev:/dev-sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+    command: ["psql", "-h", "postgres.internal", "-U", "ai_mentor", "-d", "ai_mentor", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/dev-sql/editor-role.sql"]
+
   ai:
     networks:
       default:

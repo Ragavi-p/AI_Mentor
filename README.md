@@ -76,6 +76,17 @@ without API keys. Switch to `gemini` or `groq` with the matching key in `.env`.
 PostgreSQL, Redis, the migration job, the API (4000), the AI service (8000) and the web
 app (5173) together. See [docs/DOCKER.md](docs/DOCKER.md) for how to operate the stack.
 
+**Demo logins (your own laptop only; these passwords are public, never use them on a server):**
+
+| For | Login | Notes |
+|---|---|---|
+| The web app | `learner01@aimentor.dev` to `learner20@aimentor.dev`, password `DemoPass123` | Run `npm run seed:demo` once after `docker:up` |
+| The database, to add and edit data | user `ai_mentor_editor`, password `editor_demo`, database `ai_mentor`, `localhost:5432` | Can read, add and edit rows; cannot delete rows or change tables (schema changes go through migrations). Made by the Docker stack on every start: [db/dev/editor-role.sql](db/dev/editor-role.sql) |
+| The database, as owner | user `ai_mentor`, password `ai_mentor` | For migrations only |
+
+Open the database from the terminal with
+`docker exec -it ai-mentor-postgres-1 psql -U ai_mentor_editor -d ai_mentor`, or point DBeaver or pgAdmin at the values above.
+
 ## Implementation status
 
 | Area | Status | Notes |

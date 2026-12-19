@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "note": "Draft reference questions. Needs human fact review before use as ground truth.",
+  "skills": {
+    "sql": {
+      "level": 1,
+      "questions": [
+        {"prompt": "Which SQL statement is used to read rows from a table?", "options": ["SELECT", "INSERT", "UPDATE", "CREATE"], "correct_index": 0},
+        {"prompt": "Which clause filters individual rows before any grouping happens?", "options": ["HAVING", "WHERE", "ORDER BY", "LIMIT"], "correct_index": 1},
+        {"prompt": "Which keyword removes duplicate rows from a query result?", "options": ["UNIQUE", "DISTINCT", "DIFFERENT", "SINGLE"], "correct_index": 1},
+        {"prompt": "Which function returns the number of rows in a group?", "options": ["SUM(*)", "TOTAL(*)", "COUNT(*)", "NUMBER(*)"], "correct_index": 2},
+        {"prompt": "Which clause sorts the rows of a result?", "options": ["GROUP BY", "SORT BY", "ORDER BY", "ARRANGE BY"], "correct_index": 2},
+        {"prompt": "What is the purpose of a primary key?", "options": ["It encrypts a column", "It stores the largest value in a column", "It links to a different database", "It uniquely identifies each row in a table"], "correct_index": 3},
+        {"prompt": "What does an INNER JOIN return?", "options": ["All rows from the left table only", "Only rows with matching values in both tables", "All rows from both tables, with NULLs for missing matches", "Only rows that have no match"], "correct_index": 1},
+        {"prompt": "What is the HAVING clause used for?", "options": ["Filtering groups after GROUP BY and aggregation", "Filtering rows before grouping", "Sorting the groups", "Renaming columns"], "correct_index": 0},
+        {"prompt": "What does a LEFT JOIN return?", "options": ["All rows from the left table plus matching rows from the right table", "Only rows that match in both tables", "All rows from the right table only", "Only rows with no match in the right table"], "correct_index": 0},
+        {"prompt": "Which condition correctly tests whether a column has no value?", "options": ["column = NULL", "column IS NULL", "column == NULL", "column EQUALS NULL"], "correct_index": 1}
+      ]
+    },
+    "python_basics": {
+      "level": 1,
+      "questions": [
+        {"prompt": "Which built-in function prints text to the screen?", "options": ["input()", "print()", "echo()", "show()"], "correct_index": 1},
+        {"prompt": "What is the type of the value 3.14 in Python?", "options": ["int", "str", "float", "bool"], "correct_index": 2},
+        {"prompt": "Which of these creates a list?", "options": ["(1, 2, 3)", "{1, 2, 3}", "[1, 2, 3]", "<1, 2, 3>"], "correct_index": 2},
+        {"prompt": "Which keyword defines a function?", "options": ["func", "define", "def", "function"], "correct_index": 2},
+        {"prompt": "What does len(\"hello\") return?", "options": ["4", "5", "6", "\"hello\""], "correct_index": 1},
+        {"prompt": "Which symbol starts a single-line comment?", "options": ["//", "#", "--", "/*"], "correct_index": 1},
+        {"prompt": "How do you read the value stored under the key \"a\" in a dictionary d?", "options": ["d(a)", "d[\"a\"]", "d->a", "d::a"], "correct_index": 1},
+        {"prompt": "What does [1, 2, 3][-1] evaluate to?", "options": ["IndexError", "1", "2", "3"], "correct_index": 3},
+        {"prompt": "What is the main difference between a tuple and a list?", "options": ["A tuple cannot be changed after it is created", "A tuple can only hold numbers", "A tuple is always faster to print", "A tuple can only hold one item"], "correct_index": 0},
+        {"prompt": "What values does range(3) produce?", "options": ["1, 2, 3", "0, 1, 2", "0, 1, 2, 3", "1, 2"], "correct_index": 1}
+      ]
+    }
+  }
+}
